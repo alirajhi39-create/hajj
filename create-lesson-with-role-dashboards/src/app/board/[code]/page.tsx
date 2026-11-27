@@ -16,6 +16,8 @@ import {
 type LiveCompData = {
   code: string;
   classroom: string;
+  allowedClassrooms?: string[];
+  singleClassroom?: boolean;
   status: "lobby" | "question" | "reveal" | "finished";
   currentIndex: number;
   totalQuestions: number;
@@ -200,6 +202,14 @@ export default function CompetitionBoardPage() {
     );
   }
 
+  const allowedList =
+    comp.allowedClassrooms && comp.allowedClassrooms.length > 0
+      ? comp.allowedClassrooms
+      : settings.school.classrooms;
+  const isSingleClassroom =
+    comp.singleClassroom ?? allowedList.length === 1;
+  const singleClassroomName = allowedList[0] ?? comp.classroom;
+
   const secsLeft = Math.ceil(remainingMs / 1000);
   const progressRatio =
     comp.status === "question"
@@ -211,6 +221,7 @@ export default function CompetitionBoardPage() {
   const isTie =
     comp.teams.length > 1 &&
     comp.teams.every((t) => t.score === comp.teams[0].score);
+  const totalClassPoints = comp.players.reduce((s, p) => s + p.score, 0);
 
   return (
     <div className="min-h-screen pattern-bg text-white">
@@ -221,11 +232,11 @@ export default function CompetitionBoardPage() {
           <h1 className="text-2xl font-black sm:text-3xl">
             🏆 مسابقة «{LESSON_TITLE_PLAIN}» المباشرة
           </h1>
-          <p className="text-sm font-bold text-emerald-100">
-            {settings.school.schoolName}
-            {comp.classroom
-              ? ` • ${comp.classroom}`
-              : ` • ${settings.school.classrooms.join(" و ")}`}
+          <p className="mt-0.5 text-sm font-bold text-emerald-100">
+            {settings.school.schoolName} •{" "}
+            {isSingleClassroom
+              ? `🎯 مخصصة لطلاب: ${singleClassroomName}`
+              : `🏫 منافسة بين: ${allowedList.join(" × ")}`}
           </p>
         </div>
 
@@ -279,53 +290,109 @@ export default function CompetitionBoardPage() {
       )}
 
       <main className="mx-auto max-w-6xl px-6 py-6">
-        {/* Teams Bars */}
-        <section className="mb-6 grid gap-3 sm:grid-cols-2">
-          {comp.teams.slice(0, 4).map((team, idx) => {
-            const maxTeamScore = Math.max(
-              1,
-              ...comp.teams.map((t) => t.score)
-            );
-            return (
-              <div key={team.name} className="rounded-3xl bg-white/10 p-4">
-                <div className="flex items-center justify-between">
-                  <p className="text-xl font-black">
-                    {idx === 0 ? "🅰️" : idx === 1 ? "🅱️" : "🏫"} {team.name}
-                  </p>
-                  <p className="text-3xl font-black text-ramadan-gold">
-                    {team.score}
+        {/* Top Score Summary: Single Classroom vs Multi-Classroom Bars */}
+        {isSingleClassroom ? (
+          <section className="mb-6 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-3xl bg-white/10 p-4">
+              <p className="text-xs font-bold text-emerald-100">
+                🏫 الشعبة المحددة للمسابقة
+              </p>
+              <p className="mt-1 text-2xl font-black text-ramadan-gold">
+                {singleClassroomName}
+              </p>
+            </div>
+            <div className="rounded-3xl bg-white/10 p-4">
+              <p className="text-xs font-bold text-emerald-100">
+                👥 طلاب الشعبة المشاركون
+              </p>
+              <p className="mt-1 text-2xl font-black">
+                {comp.players.length} طالب • {totalClassPoints} نقطة
+              </p>
+            </div>
+            <div className="rounded-3xl bg-white/10 p-4">
+              <p className="text-xs font-bold text-emerald-100">
+                🥇 المتصدر في {singleClassroomName}
+              </p>
+              <p className="mt-1 truncate text-2xl font-black text-ramadan-gold">
+                {comp.players[0] && comp.players[0].score > 0
+                  ? `${comp.players[0].name} (${comp.players[0].score})`
+                  : "بانتظار الانطلاق"}
+              </p>
+            </div>
+          </section>
+        ) : (
+          <section className="mb-6 grid gap-3 sm:grid-cols-2">
+            {comp.teams.slice(0, 6).map((team, idx) => {
+              const maxTeamScore = Math.max(
+                1,
+                ...comp.teams.map((t) => t.score)
+              );
+              return (
+                <div key={team.name} className="rounded-3xl bg-white/10 p-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xl font-black">
+                      {idx === 0 ? "🅰️" : idx === 1 ? "🅱️" : "🏫"} {team.name}
+                    </p>
+                    <p className="text-3xl font-black text-ramadan-gold">
+                      {team.score}
+                    </p>
+                  </div>
+                  <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/20">
+                    <div
+                      className="h-full rounded-full bg-ramadan-gold transition-all duration-700"
+                      style={{
+                        width: `${Math.max(
+                          4,
+                          Math.round((team.score / maxTeamScore) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs font-bold text-emerald-100">
+                    {team.players} طالب
                   </p>
                 </div>
-                <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/20">
-                  <div
-                    className="h-full rounded-full bg-ramadan-gold transition-all duration-700"
-                    style={{
-                      width: `${Math.max(
-                        4,
-                        Math.round((team.score / maxTeamScore) * 100)
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <p className="mt-1 text-xs font-bold text-emerald-100">
-                  {team.players} طالب
-                </p>
-              </div>
-            );
-          })}
-        </section>
+              );
+            })}
+          </section>
+        )}
 
         {comp.status === "lobby" && (
           <section className="card p-6 text-center text-slate-800">
             <div className="text-6xl">🕋</div>
             <h2 className="mt-2 text-3xl font-black text-ramadan-deep">
-              بانتظار انضمام الطلاب
+              {isSingleClassroom
+                ? `بانتظار انضمام طلاب «${singleClassroomName}»`
+                : "بانتظار انضمام الطلاب"}
             </h2>
             <p className="mt-1 font-bold text-slate-500">
-              اكتبوا الرمز{" "}
-              <span className="font-black text-ramadan-deep">{comp.code}</span>{" "}
-              في صفحة المسابقة على أجهزتكم • {comp.totalQuestions} أسئلة •{" "}
-              {comp.questionSeconds} ثانية لكل سؤال
+              {isSingleClassroom ? (
+                <>
+                  المسابقة مخصصة لشعبة{" "}
+                  <span className="rounded-lg bg-ramadan-mint px-2 py-0.5 font-black text-ramadan-deep">
+                    {singleClassroomName}
+                  </span>{" "}
+                  • اكتبوا الرمز{" "}
+                  <span className="font-black text-ramadan-deep">
+                    {comp.code}
+                  </span>{" "}
+                  واسمكم فقط • {comp.totalQuestions} أسئلة ({comp.questionSeconds}{" "}
+                  ثانية لكل سؤال)
+                </>
+              ) : (
+                <>
+                  الشعب المشاركة:{" "}
+                  <span className="font-black text-ramadan-deep">
+                    {allowedList.join(" و ")}
+                  </span>{" "}
+                  • الرمز{" "}
+                  <span className="font-black text-ramadan-deep">
+                    {comp.code}
+                  </span>{" "}
+                  • {comp.totalQuestions} أسئلة • {comp.questionSeconds} ثانية لكل
+                  سؤال
+                </>
+              )}
             </p>
 
             <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -339,8 +406,12 @@ export default function CompetitionBoardPage() {
                   key={p.id}
                   className="animate-pop rounded-full border-2 border-emerald-200 bg-white px-4 py-1.5 text-lg font-black text-ramadan-deep"
                 >
-                  🧒 {p.name}{" "}
-                  <span className="text-xs text-slate-400">({p.team})</span>
+                  🧒 {p.name}
+                  {!isSingleClassroom && (
+                    <span className="mr-1 text-xs text-slate-400">
+                      ({p.team})
+                    </span>
+                  )}
                 </span>
               ))}
             </div>
@@ -455,7 +526,8 @@ export default function CompetitionBoardPage() {
               {comp.status === "reveal" && top10.length > 0 && (
                 <div className="border-t border-emerald-100 p-6">
                   <h3 className="mb-3 text-xl font-black text-ramadan-deep">
-                    📊 الترتيب الحالي
+                    📊 الترتيب الحالي{" "}
+                    {isSingleClassroom ? `في ${singleClassroomName}` : ""}
                   </h3>
                   <ol className="grid gap-2 sm:grid-cols-2">
                     {top10.map((p) => (
@@ -465,9 +537,11 @@ export default function CompetitionBoardPage() {
                       >
                         <span className="font-black text-slate-700">
                           {MEDALS[p.rank - 1] ?? `${p.rank}.`} {p.name}{" "}
-                          <span className="text-xs text-slate-400">
-                            ({p.team})
-                          </span>
+                          {!isSingleClassroom && (
+                            <span className="text-xs text-slate-400">
+                              ({p.team})
+                            </span>
+                          )}
                         </span>
                         <span className="font-black text-ramadan-deep">
                           {p.score}
@@ -521,11 +595,18 @@ export default function CompetitionBoardPage() {
           <section className="card p-6 text-center text-slate-800">
             <div className="text-6xl">🎉🏆🎉</div>
             <h2 className="mt-2 text-3xl font-black text-ramadan-deep">
-              انتهت المسابقة — مبارك للفائزين!
+              {isSingleClassroom
+                ? `انتهت مسابقة «${singleClassroomName}» — مبارك للأبطال!`
+                : "انتهت المسابقة — مبارك للفائزين!"}
             </h2>
-            {topTeam && !isTie && topTeam.score > 0 && (
+            {!isSingleClassroom && topTeam && !isTie && topTeam.score > 0 && (
               <p className="mt-2 text-xl font-black text-ramadan-gold-dark">
                 🏅 الشعبة المتصدرة: {topTeam.name} بمجموع {topTeam.score} نقطة
+              </p>
+            )}
+            {!isSingleClassroom && isTie && (
+              <p className="mt-2 text-xl font-black text-ramadan-gold-dark">
+                🤝 تعادل رائع بين الشعب المتنافسة!
               </p>
             )}
 
@@ -552,6 +633,30 @@ export default function CompetitionBoardPage() {
                 </div>
               ))}
             </div>
+
+            {comp.players.length > 3 && (
+              <div className="mx-auto mt-6 max-w-xl text-right">
+                <p className="mb-2 text-sm font-black text-ramadan-deep">
+                  📋 بقية الترتيب:
+                </p>
+                <ol className="space-y-1.5">
+                  {comp.players.slice(3, 12).map((p) => (
+                    <li
+                      key={p.id}
+                      className="flex items-center justify-between rounded-xl border border-emerald-100 bg-slate-50 px-3 py-2 text-sm font-bold"
+                    >
+                      <span>
+                        {p.rank}. {p.name}
+                        {!isSingleClassroom ? ` (${p.team})` : ""}
+                      </span>
+                      <span className="font-black text-ramadan-deep">
+                        {p.score} نقطة
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
 
             <div className="mt-6 flex justify-center gap-3">
               <Link href="/teacher" className="btn-primary">

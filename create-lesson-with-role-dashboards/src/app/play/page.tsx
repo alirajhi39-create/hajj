@@ -15,6 +15,8 @@ type PlayerSession = {
 
 type PlayerCompView = {
   code: string;
+  allowedClassrooms?: string[];
+  singleClassroom?: boolean;
   status: "lobby" | "question" | "reveal" | "finished";
   currentIndex: number;
   totalQuestions: number;
@@ -67,6 +69,20 @@ export default function PlayCompetitionPage() {
     name: "",
     team: "شعبة أ",
   });
+  const [codePreview, setCodePreview] = useState<{
+    loading: boolean;
+    notFound: boolean;
+    finished: boolean;
+    allowedClassrooms: string[] | null;
+  }>({
+    loading: false,
+    notFound: false,
+    finished: false,
+    allowedClassrooms: null,
+  });
+  const [roster, setRoster] = useState<
+    Array<{ id: number; name: string; classroom: string }>
+  >([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -89,10 +105,18 @@ export default function PlayCompetitionPage() {
       .catch(() => {});
 
     try {
+      const urlCode = new URLSearchParams(window.location.search)
+        .get("code")
+        ?.replace(/\D/g, "")
+        .slice(0, 4);
+      if (urlCode) {
+        setForm((prev) => ({ ...prev, code: urlCode }));
+      }
+
       const saved = window.localStorage.getItem(PLAYER_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as PlayerSession;
-        if (parsed?.code && parsed?.playerId) {
+        if (parsed?.code && parsed?.playerId && (!urlCode || urlCode === parsed.code)) {
           setSession(parsed);
         }
       }
@@ -101,6 +125,103 @@ export default function PlayCompetitionPage() {
     }
     setHydrated(true);
   }, []);
+
+  // Live preview of competition classrooms as soon as 4-digit code is entered
+  useEffect(() => {
+    if (session) return;
+    const clean = form.code.trim();
+    if (!/^\d{4}$/.test(clean)) {
+      setCodePreview({
+        loading: false,
+        notFound: false,
+        finished: false,
+        allowedClassrooms: null,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setCodePreview((prev) => ({ ...prev, loading: true, notFound: false }));
+    fetch(`/api/competitions/${encodeURIComponent(clean)}`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (res.status === 404) {
+          if (!cancelled) {
+            setCodePreview({
+              loading: false,
+              notFound: true,
+              finished: false,
+              allowedClassrooms: null,
+            });
+          }
+          return;
+        }
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          competition?: PlayerCompView;
+        };
+        if (cancelled) return;
+        if (d?.ok && d.competition) {
+          const allowed =
+            d.competition.allowedClassrooms &&
+            d.competition.allowedClassrooms.length > 0
+              ? d.competition.allowedClassrooms
+              : settings.school.classrooms;
+          setCodePreview({
+            loading: false,
+            notFound: false,
+            finished: d.competition.status === "finished",
+            allowedClassrooms: allowed,
+          });
+          setForm((prev) =>
+            allowed.includes(prev.team)
+              ? prev
+              : { ...prev, team: allowed[0] ?? prev.team }
+          );
+        } else {
+          setCodePreview({
+            loading: false,
+            notFound: false,
+            finished: false,
+            allowedClassrooms: null,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCodePreview({
+            loading: false,
+            notFound: false,
+            finished: false,
+            allowedClassrooms: null,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.code, session, settings.school.classrooms]);
+
+  // Load classroom student roster for quick-tap name selection
+  useEffect(() => {
+    if (session || !form.team) return;
+    let cancelled = false;
+    fetch(`/api/attempts/start?classroom=${encodeURIComponent(form.team)}`, {
+      cache: "no-store",
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!cancelled && Array.isArray(d?.roster)) {
+          setRoster(d.roster);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [form.team, session]);
 
   const pollComp = useCallback(async () => {
     if (!session) return;
@@ -195,16 +316,18 @@ export default function PlayCompetitionPage() {
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         playerId?: number;
+        team?: string;
         error?: string;
       };
       if (!res.ok || !data.ok || !data.playerId) {
         throw new Error(data.error || "تعذر الانضمام");
       }
+      const assignedTeam = data.team || form.team;
       const nextSession: PlayerSession = {
         code,
         playerId: data.playerId,
         name,
-        team: form.team,
+        team: assignedTeam,
       };
       try {
         window.localStorage.setItem(
@@ -253,6 +376,14 @@ export default function PlayCompetitionPage() {
   if (!hydrated) return null;
 
   if (!session) {
+    const activeChoices =
+      codePreview.allowedClassrooms && codePreview.allowedClassrooms.length > 0
+        ? codePreview.allowedClassrooms
+        : settings.school.classrooms;
+    const isSingleRoomLocked =
+      codePreview.allowedClassrooms !== null &&
+      codePreview.allowedClassrooms.length === 1;
+
     return (
       <main className="grid min-h-screen place-items-center px-4 py-8">
         <section className="card w-full max-w-md animate-pop p-7">
@@ -279,16 +410,64 @@ export default function PlayCompetitionPage() {
                 inputMode="numeric"
                 maxLength={4}
                 value={form.code}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setError("");
                   setForm({
                     ...form,
                     code: e.target.value.replace(/\D/g, ""),
-                  })
-                }
+                  });
+                }}
                 placeholder="4827"
                 dir="ltr"
                 className="w-full rounded-2xl border-2 border-emerald-200 px-4 py-3 text-center text-3xl font-black tracking-[0.4em] outline-none focus:border-ramadan-green focus:ring-4 focus:ring-emerald-100"
               />
+              {codePreview.loading && (
+                <p className="mt-1.5 text-center text-xs font-bold text-slate-400">
+                  ⏳ جارٍ التحقق من رمز المسابقة...
+                </p>
+              )}
+              {codePreview.notFound && (
+                <p className="mt-1.5 rounded-xl bg-rose-50 px-3 py-1.5 text-center text-xs font-bold text-rose-700">
+                  ⚠️ لم يتم العثور على مسابقة بهذا الرمز — تأكد من الأرقام الأربعة على السبورة.
+                </p>
+              )}
+              {codePreview.finished && (
+                <p className="mt-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-center text-xs font-bold text-amber-800">
+                  ⚠️ هذه المسابقة انتهت بالفعل.
+                </p>
+              )}
+            </div>
+
+            {/* Classroom Display: Auto-locked if teacher selected 1 classroom, or filtered choices */}
+            <div>
+              <p className="mb-2 font-black text-ramadan-deep">🏫 الشعبة</p>
+              {isSingleRoomLocked ? (
+                <div className="rounded-2xl border-2 border-ramadan-green bg-ramadan-mint px-4 py-3 text-center">
+                  <p className="text-lg font-black text-ramadan-deep">
+                    🎯 {activeChoices[0]}
+                  </p>
+                  <p className="text-xs font-bold text-ramadan-green">
+                    المسابقة مخصصة لطلاب هذه الشعبة تلقائيًا
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  {activeChoices.map((cls, idx) => (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => setForm({ ...form, team: cls })}
+                      className={`cursor-pointer rounded-2xl border-2 px-4 py-3 text-xl font-black transition ${
+                        form.team === cls
+                          ? "border-ramadan-green bg-ramadan-green text-white shadow-lg"
+                          : "border-emerald-200 bg-white text-ramadan-deep"
+                      }`}
+                    >
+                      {idx === 0 ? "🅰️" : idx === 1 ? "🅱️" : "🏫"} {cls}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -308,25 +487,29 @@ export default function PlayCompetitionPage() {
               />
             </div>
 
-            <div>
-              <p className="mb-2 font-black text-ramadan-deep">🏫 الشعبة</p>
-              <div className="grid grid-cols-2 gap-3">
-                {settings.school.classrooms.map((cls, idx) => (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => setForm({ ...form, team: cls })}
-                    className={`cursor-pointer rounded-2xl border-2 px-4 py-3 text-xl font-black transition ${
-                      form.team === cls
-                        ? "border-ramadan-green bg-ramadan-green text-white shadow-lg"
-                        : "border-emerald-200 bg-white text-ramadan-deep"
-                    }`}
-                  >
-                    {idx === 0 ? "🅰️" : idx === 1 ? "🅱️" : "🏫"} {cls}
-                  </button>
-                ))}
+            {roster.length > 0 && (
+              <div className="rounded-2xl border border-emerald-100 bg-ramadan-mint/40 p-3">
+                <p className="mb-1.5 text-xs font-black text-ramadan-deep">
+                  ⚡ أو اختر اسمك من قائمة {form.team}:
+                </p>
+                <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                  {roster.map((stu) => (
+                    <button
+                      key={stu.id}
+                      type="button"
+                      onClick={() => setForm({ ...form, name: stu.name })}
+                      className={`cursor-pointer rounded-xl border px-2.5 py-1 text-xs font-black transition ${
+                        form.name.trim() === stu.name
+                          ? "border-ramadan-green bg-ramadan-green text-white"
+                          : "border-emerald-200 bg-white text-ramadan-deep hover:bg-emerald-50"
+                      }`}
+                    >
+                      {stu.name}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-4 py-2 font-bold text-rose-700">
@@ -336,7 +519,7 @@ export default function PlayCompetitionPage() {
 
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || codePreview.notFound || codePreview.finished}
               className="btn-primary w-full py-4 text-xl"
             >
               {busy ? "⏳ جارٍ الانضمام..." : "🚀 انضم إلى المسابقة"}
@@ -388,7 +571,7 @@ export default function PlayCompetitionPage() {
               setSession(null);
               setComp(null);
             }}
-            className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-black text-slate-600"
+            className="cursor-pointer rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-black text-slate-600"
           >
             خروج
           </button>
@@ -405,7 +588,7 @@ export default function PlayCompetitionPage() {
         <section className="card p-8 text-center">
           <div className="animate-float text-6xl">🕋</div>
           <h2 className="mt-3 text-2xl font-black text-ramadan-deep">
-            تم تسجيلك! بانتظار أن يبدأ المعلم المسابقة
+            تم تسجيلك في {session.team}! بانتظار أن يبدأ المعلم المسابقة
           </h2>
           <p className="mt-2 font-bold text-slate-500">
             👥 {comp.players.length} مشارك حتى الآن

@@ -7,6 +7,7 @@ import {
 } from "@/db/schema";
 import { ensureDatabaseTables } from "@/lib/db-init";
 import { getGlobalSettingsFromDb } from "@/lib/overview-data";
+import { parseCompetitionClassrooms } from "@/lib/settings";
 import type { CompetitionQuestion as StoredCompQuestion } from "@/lib/lesson";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +38,12 @@ export async function GET(
     }
 
     const settings = await getGlobalSettingsFromDb();
+    const allowedClassrooms = parseCompetitionClassrooms(
+      comp.classroom,
+      settings.school.classrooms
+    );
+    const singleClassroom = allowedClassrooms.length === 1;
+
     const questions = (comp.questionsJson as StoredCompQuestion[]) ?? [];
     const currentQ = questions[comp.currentIndex] ?? null;
 
@@ -60,7 +67,7 @@ export async function GET(
 
     const teamNames = Array.from(
       new Set([
-        ...settings.school.classrooms,
+        ...allowedClassrooms,
         ...playersRaw.map((p) => p.team),
       ])
     );
@@ -108,8 +115,14 @@ export async function GET(
           answer: myAns
             ? {
                 optionIndex: myAns.optionIndex,
-                correct: comp.status === "reveal" || comp.status === "finished" ? myAns.correct : false,
-                points: comp.status === "reveal" || comp.status === "finished" ? myAns.points : 0,
+                correct:
+                  comp.status === "reveal" || comp.status === "finished"
+                    ? myAns.correct
+                    : false,
+                points:
+                  comp.status === "reveal" || comp.status === "finished"
+                    ? myAns.points
+                    : 0,
               }
             : null,
         };
@@ -123,7 +136,9 @@ export async function GET(
       serverNow: new Date().toISOString(),
       competition: {
         code: comp.code,
-        classroom: comp.classroom,
+        classroom: allowedClassrooms.join("، "),
+        allowedClassrooms,
+        singleClassroom,
         status: comp.status as "lobby" | "question" | "reveal" | "finished",
         currentIndex: comp.currentIndex,
         totalQuestions: questions.length,

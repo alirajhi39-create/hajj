@@ -1093,6 +1093,7 @@ function TeacherDashboardContent() {
   const [data, setData] = useState<TeacherOverviewData | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [compModalOpen, setCompModalOpen] = useState(false);
   const [launchingComp, setLaunchingComp] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
 
@@ -1144,13 +1145,17 @@ function TeacherDashboardContent() {
     setStatus("login");
   }
 
-  async function handleStartLiveCompetition() {
+  async function handleStartLiveCompetition(opts: {
+    classrooms: string[];
+    count: number;
+    seconds: number;
+  }) {
     setLaunchingComp(true);
     try {
       const res = await teacherFetch("/api/competitions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ classroom }),
+        body: JSON.stringify(opts),
       });
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -1160,6 +1165,7 @@ function TeacherDashboardContent() {
       if (!res.ok || !json.ok || !json.code) {
         throw new Error(json.error || "تعذر إنشاء المسابقة");
       }
+      setCompModalOpen(false);
       router.push(`/board/${json.code}`);
     } catch (err) {
       window.alert(
@@ -1319,7 +1325,7 @@ function TeacherDashboardContent() {
             <button
               type="button"
               disabled={launchingComp}
-              onClick={() => void handleStartLiveCompetition()}
+              onClick={() => setCompModalOpen(true)}
               className="cursor-pointer rounded-xl bg-orange-500 px-4 py-2 font-black text-white shadow hover:bg-orange-600 disabled:opacity-60"
             >
               {launchingComp ? "⏳ تجهيز..." : "📱 مسابقة بالأجهزة"}
@@ -1657,6 +1663,323 @@ function TeacherDashboardContent() {
           )}
         </section>
       </main>
+
+      {compModalOpen && (
+        <DeviceCompetitionSetupModal
+          availableClassrooms={data.classrooms}
+          currentFilter={data.classroom}
+          defaultSeconds={data.settings.competition.seconds}
+          busy={launchingComp}
+          onClose={() => {
+            if (!launchingComp) setCompModalOpen(false);
+          }}
+          onConfirm={(opts) => void handleStartLiveCompetition(opts)}
+        />
+      )}
+    </div>
+  );
+}
+
+function DeviceCompetitionSetupModal({
+  availableClassrooms,
+  currentFilter,
+  defaultSeconds,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  availableClassrooms: string[];
+  currentFilter: string;
+  defaultSeconds: number;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (opts: {
+    classrooms: string[];
+    count: number;
+    seconds: number;
+  }) => void;
+}) {
+  const baseList =
+    availableClassrooms.length > 0 ? availableClassrooms : ["شعبة أ"];
+
+  const [mode, setMode] = useState<"single" | "multi">(() =>
+    currentFilter || baseList.length === 1 ? "single" : "single"
+  );
+  const [singleChoice, setSingleChoice] = useState<string>(
+    () => currentFilter || baseList[0]
+  );
+  const [customSingle, setCustomSingle] = useState("");
+  const [multiChoices, setMultiChoices] = useState<string[]>(() => [...baseList]);
+  const [count, setCount] = useState(10);
+  const [seconds, setSeconds] = useState(defaultSeconds || 20);
+  const [err, setErr] = useState("");
+
+  function toggleMulti(cls: string) {
+    setErr("");
+    setMultiChoices((prev) =>
+      prev.includes(cls) ? prev.filter((x) => x !== cls) : [...prev, cls]
+    );
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (mode === "single") {
+      const target = (customSingle.trim() || singleChoice.trim()).slice(0, 40);
+      if (!target) {
+        setErr("اختر الشعبة المشاركة في المسابقة");
+        return;
+      }
+      onConfirm({ classrooms: [target], count, seconds });
+    } else {
+      if (multiChoices.length < 2) {
+        setErr(
+          "اختر شعبتين على الأقل للمنافسة بين الشُّعب، أو اختر تبويب «شعبة واحدة»"
+        );
+        return;
+      }
+      onConfirm({ classrooms: multiChoices, count, seconds });
+    }
+  }
+
+  const effectiveSingle = customSingle.trim() || singleChoice;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <section
+        className="card max-h-[92vh] w-full max-w-xl animate-pop overflow-y-auto p-6 sm:p-7"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-emerald-100 pb-4">
+          <div>
+            <span className="inline-block rounded-full bg-orange-100 px-3 py-0.5 text-xs font-black text-orange-800">
+              📱 مسابقة مباشرة بالأجهزة
+            </span>
+            <h2 className="mt-1 text-2xl font-black text-ramadan-deep">
+              تحديد الشُّعب المشاركة وإعداد المسابقة
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="btn-ghost px-3 py-1.5 text-xs"
+          >
+            ✕ إغلاق
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+          {/* Mode Switch: Single Classroom vs Multiple Classrooms */}
+          <div>
+            <p className="mb-2 text-sm font-black text-ramadan-deep">
+              ١. نوع المشاركة في المسابقة:
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("single");
+                  setErr("");
+                }}
+                className={`cursor-pointer rounded-2xl border-2 p-3.5 text-right transition ${
+                  mode === "single"
+                    ? "border-ramadan-green bg-ramadan-mint text-ramadan-deep shadow-sm"
+                    : "border-emerald-100 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <p className="text-base font-black">🎯 طلاب شعبة واحدة</p>
+                <p className="mt-0.5 text-xs font-bold text-slate-500">
+                  مسابقة داخل فصل واحد فقط (يتنافس طلاب الشعبة فيما بينهم)
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("multi");
+                  if (multiChoices.length < 2 && baseList.length >= 2) {
+                    setMultiChoices([...baseList]);
+                  }
+                  setErr("");
+                }}
+                className={`cursor-pointer rounded-2xl border-2 p-3.5 text-right transition ${
+                  mode === "multi"
+                    ? "border-ramadan-green bg-ramadan-mint text-ramadan-deep shadow-sm"
+                    : "border-emerald-100 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <p className="text-base font-black">🏫 منافسة بين عدة شُعب</p>
+                <p className="mt-0.5 text-xs font-bold text-slate-500">
+                  تحدٍّ بين شعبتين أو أكثر مع مقارنة مجموع نقاط كل شعبة
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Classroom Picker */}
+          {mode === "single" ? (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+              <p className="text-sm font-black text-ramadan-deep">
+                ٢. اختر الشعبة المخصصة لها المسابقة:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {baseList.map((cls, idx) => {
+                  const selected = !customSingle.trim() && singleChoice === cls;
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => {
+                        setSingleChoice(cls);
+                        setCustomSingle("");
+                        setErr("");
+                      }}
+                      className={`cursor-pointer rounded-xl border-2 px-4 py-2.5 text-base font-black transition ${
+                        selected
+                          ? "border-ramadan-green bg-ramadan-green text-white shadow"
+                          : "border-emerald-200 bg-white text-ramadan-deep hover:bg-ramadan-mint"
+                      }`}
+                    >
+                      {idx === 0 ? "🅰️" : idx === 1 ? "🅱️" : "🏫"} {cls}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500">
+                  أو اكتب اسم شعبة أخرى (اختياري):
+                  <input
+                    value={customSingle}
+                    onChange={(e) => setCustomSingle(e.target.value)}
+                    maxLength={40}
+                    placeholder="مثال: ثالث / ٣"
+                    className="mt-1 w-full rounded-xl border border-emerald-200 bg-white px-3 py-2 text-sm font-bold text-slate-800 outline-none focus:border-ramadan-green"
+                  />
+                </label>
+              </div>
+
+              <p className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-emerald-800">
+                ✅ ستكون المسابقة خاصة بطلاب{" "}
+                <span className="font-black">«{effectiveSingle}»</span> فقط، وعند
+                دخول الطالب بالرمز تُعتمد شعبته تلقائيًا دون الحاجة لاختيارها.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-black text-ramadan-deep">
+                  ٢. حدّد الشُّعب المتنافسة ({multiChoices.length} مختارة):
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setMultiChoices([...baseList])}
+                  className="cursor-pointer text-xs font-black text-ramadan-green hover:underline"
+                >
+                  تحديد جميع الشعب
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {baseList.map((cls) => {
+                  const checked = multiChoices.includes(cls);
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => toggleMulti(cls)}
+                      className={`cursor-pointer rounded-xl border-2 px-4 py-2.5 text-base font-black transition ${
+                        checked
+                          ? "border-ramadan-green bg-ramadan-green text-white shadow"
+                          : "border-slate-200 bg-white text-slate-600 hover:border-emerald-300"
+                      }`}
+                    >
+                      {checked ? "☑️" : "⬜"} {cls}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {baseList.length < 2 && (
+                <p className="rounded-xl bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900">
+                  💡 لديك شعبة واحدة مضافة حاليًا. يمكنك إضافة شعب أخرى من «إعدادات المدرسة والفصول» أو اختيار «طلاب شعبة واحدة».
+                </p>
+              )}
+
+              {multiChoices.length >= 2 && (
+                <p className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-amber-900">
+                  🏆 ستجري المنافسة بين: {multiChoices.join(" × ")}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Questions Count & Timer */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="rounded-2xl border border-emerald-100 bg-white px-4 py-3">
+              <span className="block text-sm font-black text-ramadan-deep">
+                ❓ عدد أسئلة المسابقة
+              </span>
+              <select
+                value={count}
+                onChange={(e) => setCount(Number(e.target.value))}
+                className="mt-2 w-full rounded-xl border-2 border-emerald-200 px-3 py-2 font-bold outline-none focus:border-ramadan-green"
+              >
+                {[6, 8, 10, 12, 14, 16].map((n) => (
+                  <option key={n} value={n}>
+                    {n} أسئلة
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="rounded-2xl border border-emerald-100 bg-white px-4 py-3">
+              <span className="flex items-center justify-between text-sm font-black text-ramadan-deep">
+                <span>⏱️ زمن كل سؤال</span>
+                <span className="text-xs text-slate-500">{seconds} ثانية</span>
+              </span>
+              <input
+                type="range"
+                min={10}
+                max={60}
+                step={5}
+                value={seconds}
+                onChange={(e) => setSeconds(Number(e.target.value))}
+                className="mt-3 w-full accent-emerald-600"
+              />
+            </label>
+          </div>
+
+          {err && (
+            <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm font-bold text-rose-700">
+              {err}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              className="btn-ghost"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="btn-primary px-6 py-3 text-base"
+            >
+              {busy
+                ? "⏳ جارٍ إنشاء المسابقة..."
+                : "🚀 إنشاء الرمز وفتح شاشة السبورة"}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

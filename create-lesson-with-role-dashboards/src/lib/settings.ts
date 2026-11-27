@@ -201,3 +201,32 @@ export type SoundMeta = {
 export function soundAssetUrl(meta: { key: string; updatedAt: string }): string {
   return `/api/sounds/${encodeURIComponent(meta.key)}?v=${encodeURIComponent(meta.updatedAt)}`;
 }
+
+const CLASSROOM_DELIM = "||";
+
+export function serializeCompetitionClassrooms(classrooms: string[]): string {
+  const cleaned = Array.from(
+    new Set(
+      classrooms
+        .map((c) => (typeof c === "string" ? c.trim() : ""))
+        .filter((c) => c.length > 0)
+    )
+  ).slice(0, 12);
+  return cleaned.join(CLASSROOM_DELIM);
+}
+
+export function parseCompetitionClassrooms(
+  stored: string | null | undefined,
+  fallbackClassrooms: string[]
+): string[] {
+  const raw = (stored ?? "").trim();
+  if (!raw) {
+    return fallbackClassrooms.length > 0 ? [...fallbackClassrooms] : ["شعبة أ"];
+  }
+  const parts = raw
+    .split(CLASSROOM_DELIM)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (parts.length > 0) return Array.from(new Set(parts));
+  return fallbackClassrooms.length > 0 ? [...fallbackClassrooms] : ["شعبة أ"];
+}

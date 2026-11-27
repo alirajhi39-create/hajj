@@ -4,6 +4,7 @@ import { competitions } from "@/db/schema";
 import { ensureDatabaseTables } from "@/lib/db-init";
 import { COMPETITION_QUESTIONS, shuffle } from "@/lib/lesson";
 import { getGlobalSettingsFromDb } from "@/lib/overview-data";
+import { serializeCompetitionClassrooms } from "@/lib/settings";
 import { isTeacherAuthorized } from "@/lib/teacher-auth";
 
 export const dynamic = "force-dynamic";
@@ -23,15 +24,42 @@ export async function POST(req: Request) {
   try {
     await ensureDatabaseTables();
     const body = (await req.json().catch(() => ({}))) as {
+      classrooms?: string[];
       classroom?: string;
       count?: number;
+      seconds?: number;
     };
     const settings = await getGlobalSettingsFromDb();
-    const classroom = (body.classroom ?? "").trim().slice(0, 40);
+
+    let chosenClassrooms: string[] = [];
+    if (Array.isArray(body.classrooms)) {
+      chosenClassrooms = body.classrooms
+        .map((c) => (typeof c === "string" ? c.trim().slice(0, 40) : ""))
+        .filter((c) => c.length > 0);
+    } else if (typeof body.classroom === "string" && body.classroom.trim()) {
+      chosenClassrooms = [body.classroom.trim().slice(0, 40)];
+    } else {
+      chosenClassrooms = [...settings.school.classrooms];
+    }
+
+    if (chosenClassrooms.length === 0) {
+      return Response.json(
+        { ok: false, error: "يرجى اختيار شعبة واحدة على الأقل للمسابقة" },
+        { status: 400 }
+      );
+    }
+
+    const serializedClassroom = serializeCompetitionClassrooms(chosenClassrooms);
+
     const count = Math.min(
       COMPETITION_QUESTIONS.length,
-      Math.max(6, Number(body.count ?? 10))
+      Math.max(6, Math.round(Number(body.count ?? 10)))
     );
+
+    const questionSeconds =
+      typeof body.seconds === "number" && Number.isFinite(body.seconds)
+        ? Math.min(90, Math.max(10, Math.round(body.seconds)))
+        : settings.competition.seconds;
 
     const picked = shuffle(COMPETITION_QUESTIONS).slice(0, count);
     const prepared: StoredCompQuestion[] = picked.map((q) => {
@@ -63,15 +91,19 @@ export async function POST(req: Request) {
 
     await db.insert(competitions).values({
       code,
-      classroom,
+      classroom: serializedClassroom,
       status: "lobby",
       currentIndex: 0,
-      questionSeconds: settings.competition.seconds,
+      questionSeconds,
       questionsJson: prepared,
       createdAt: new Date(),
     });
 
-    return Response.json({ ok: true, code });
+    return Response.json({
+      ok: true,
+      code,
+      allowedClassrooms: chosenClassrooms,
+    });
   } catch (error) {
     return Response.json(
       {

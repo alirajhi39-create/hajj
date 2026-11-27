@@ -2,7 +2,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { competitionPlayers, competitions } from "@/db/schema";
 import { ensureDatabaseTables } from "@/lib/db-init";
-import { DEFAULT_CLASSROOMS } from "@/lib/lesson";
+import { getGlobalSettingsFromDb } from "@/lib/overview-data";
+import { parseCompetitionClassrooms } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function POST(
       team?: string;
     };
     const name = (body.name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
-    const team = (body.team ?? "").trim().slice(0, 40) || DEFAULT_CLASSROOMS[0];
+    const requestedTeam = (body.team ?? "").trim().slice(0, 40);
 
     if (name.length < 2) {
       return Response.json(
@@ -49,12 +50,31 @@ export async function POST(
       );
     }
 
+    const settings = await getGlobalSettingsFromDb();
+    const allowedClassrooms = parseCompetitionClassrooms(
+      comp.classroom,
+      settings.school.classrooms
+    );
+
+    let assignedTeam = requestedTeam;
+    if (allowedClassrooms.length === 1) {
+      assignedTeam = allowedClassrooms[0];
+    } else if (!allowedClassrooms.includes(requestedTeam)) {
+      return Response.json(
+        {
+          ok: false,
+          error: `يرجى اختيار إحدى الشُّعب المشاركة في المسابقة: ${allowedClassrooms.join(" أو ")}`,
+        },
+        { status: 400 }
+      );
+    }
+
     const inserted = await db
       .insert(competitionPlayers)
       .values({
         competitionId: comp.id,
         name,
-        team,
+        team: assignedTeam,
         score: 0,
         joinedAt: new Date(),
       })
@@ -63,6 +83,7 @@ export async function POST(
     return Response.json({
       ok: true,
       playerId: inserted[0].id,
+      team: assignedTeam,
     });
   } catch (error) {
     return Response.json(
